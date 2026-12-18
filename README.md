@@ -33,12 +33,28 @@ python table6\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\_exterior.py --reps 300
 Approximate run times on one core: Tables 1–4  under a minute each;
 Table 6 about 3 minutes; Table 5 about 15 minutes for 4 × 500 replications on
 two cores.
+### Selection-adjusted spectral-tail inference
+The replication code reports both nominal fixed-tail
+F-test p-values and conservative Bonferroni-adjusted
+p-values accounting for data-dependent Picard-index
+selection.
+
+The Rao–Blackwellized calibration is retained as a
+separate distributional approach under its stated
+pure-noise assumptions.
+
+The Ames diagnostic uses published summary statistics
+and does not independently reconstruct the original
+housing design matrix.
 
 ## Saved output
 
 `results/` holds the output of the runs summarized below.
 
 At the command prompt: C:\\path\_to-files>python tables3\_4\_ames.py --data train.csv
+
+
+
 
 ## Files
 
