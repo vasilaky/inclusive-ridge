@@ -16,6 +16,8 @@ Table 3: five-fold held-out RMSE, all tuning inside training folds, for
   (b) plug-in risk with the residual-space sigma^2 and tail set to 0,
   (c) inner five-fold cross-validation over (zeta, eta).
 Table 4: semi-synthetic simulation on the fixed design with known beta.
+The inclusive selected tail is tested using a rank-wide Bonferroni correction.
+The adjusted decision controls pooled-tail estimation in every replication.
 
 Usage:  python tables3_4_ames.py --data train.csv [--table 3|4|all] [--draws 200]
 """
@@ -94,9 +96,15 @@ def spectral(Z, yc):
 
 
 def tail_test(z, iota, s2_res, df_res):
-    t = z[iota:]                                         # directions j > iota
+    """Inclusive one-based tail; rank-wide Bonferroni adjustment."""
+    r = len(z)
+    if not 1 <= iota <= r or df_res <= 0 or s2_res <= 0:
+        raise ValueError("Invalid tail index or residual variance/degrees of freedom")
+    t = z[iota - 1:]                                    # directions j >= iota
     F = (t @ t / t.size) / s2_res
-    return F, t.size, stats.f.sf(F, t.size, df_res)
+    p_nominal = stats.f.sf(F, t.size, df_res)
+    p_adjusted = min(1.0, r * p_nominal)
+    return F, t.size, p_nominal, p_adjusted
 
 
 def truncated_a2(z, s, iota):
@@ -106,17 +114,17 @@ def truncated_a2(z, s, iota):
 
 
 def tested_a2(z, s, iota, s2_res, df_res, level=0.05):
-    """Tail kept at zero unless the F test rejects; then the tail directions
+    """Tail kept at zero unless the Bonferroni-adjusted F test rejects; then the tail directions
     get a pooled isotropic signal estimate,
         a_j^2 = tau2_hat = max(sum_tail (z_j^2 - sigma2), 0) / sum_tail s_j^2.
     NOTE: the paper does not spell out its pooled tail estimate; this is our
     choice, and the dense-signal rows of Table 4 are sensitive to it."""
     a2 = truncated_a2(z, s, iota)
-    _, _, p = tail_test(z, iota, s2_res, df_res)
-    if p < level:
+    _, _, _, p = tail_test(z, iota, s2_res, df_res)
+    if p <= level:
         t = slice(iota - 1, None)
         a2[t] = max(np.sum(z[t] ** 2 - s2_res), 0.0) / np.sum(s[t] ** 2)
-    return a2, p < level
+    return a2, p <= level
 
 
 # ---------------------------------------------------------------------------
@@ -204,10 +212,13 @@ def table4(X, y, draws=200, seed=0):
     u, s, v, z, s2_res, iota, V = spectral(Z, yc)
     r = s.size
     df_res = n - r - 1
-    F_stat, df1, p = tail_test(z, iota, s2_res, df_res)
+    F_stat, df1, p_nominal, p_adjusted = tail_test(z, iota, s2_res, df_res)
     print(f"\nRank r = {r}, residual df = {df_res}")
     print(f"sigma2_res = {s2_res:.4f},  V(iota) = {V[iota - 1]:.4f} (iota = {iota})")
-    print(f"F_tail = {F_stat:.2f} on ({df1}, {df_res}) df, p = {p:.1e}")
+    print(f"F_tail = {F_stat:.8f} on ({df1}, {df_res}) df")
+    print(f"Nominal p = {p_nominal:.8e}; Bonferroni p = {p_adjusted:.8e} (M = {r})")
+    print(f"Reject selected pure-noise tail at 5%: {p_adjusted <= 0.05}")
+    print("Inference assumes the Gaussian homoskedastic linear model.")
 
     sigma2 = s2_res
     lead = slice(0, iota - 1)
@@ -238,12 +249,12 @@ def table4(X, y, draws=200, seed=0):
     F, lab = filter_grid(s)
     ridge = np.array([e == 1 for _, e in lab])
     print(f"\nTable 4: plug-in IR risk / oracle IR risk, {draws} draws, sigma2 = {sigma2:.4f}")
-    print(f"{'True beta':<34}{'F rejects':>10}{'Tail=0':>8}{'Tested':>8}{'IR gain':>9}")
+    print(f"{'True beta':<34}{'Adj rejects':>13}{'Tail=0':>8}{'Tested':>8}{'IR gain':>9}")
     for name, a in scenarios:
         R_true = risk_grid(F, s, a**2, sigma2)
         oracle = R_true.min()
         gain = 1 - oracle / R_true[ridge].min()
-        rej, r0, rt = 0, [], []
+        rej, false_rej, true_null_count, r0, rt = 0, 0, 0, [], []
         for _ in range(draws):
             zz = s * a + np.sqrt(sigma2) * rng.standard_normal(r)
             s2_hat = sigma2 * rng.chisquare(df_res) / df_res      # residual-space estimate
@@ -251,10 +262,15 @@ def table4(X, y, draws=200, seed=0):
             a0 = truncated_a2(zz, s, io)
             at, rejected = tested_a2(zz, s, io, s2_hat, df_res)
             rej += rejected
+            true_null = np.all(a[io - 1:] == 0.0)
+            true_null_count += int(true_null)
+            false_rej += int(rejected and true_null)
             r0.append(R_true[np.argmin(risk_grid(F, s, a0, s2_hat))])
             rt.append(R_true[np.argmin(risk_grid(F, s, at, s2_hat))])
-        print(f"{name:<34}{100 * rej / draws:>9.0f}%{np.mean(r0) / oracle:>8.2f}"
+        print(f"{name:<34}{100 * rej / draws:>12.0f}%{np.mean(r0) / oracle:>8.2f}"
               f"{np.mean(rt) / oracle:>8.2f}{100 * gain:>8.0f}%")
+        print(f"  Selected null true: {true_null_count}/{draws}; "
+              f"false rejections: {false_rej}/{draws} (unconditional)")
 
 
 if __name__ == "__main__":
