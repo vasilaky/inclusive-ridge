@@ -150,7 +150,12 @@ def main(reps, workers, prop99, seed=0, mode="projection"):
     with Pool(workers) as pool:
         for d in designs:
             jobs = [(d, seed + 1000 * i, calib, mode) for i in range(reps)]
-            res[d] = pool.map(one_rep, jobs)
+            print(f"Starting {d}: {reps} replications", flush=True)
+            res[d] = []
+            for i, result in enumerate(pool.imap(one_rep, jobs), 1):
+                res[d].append(result)
+                if i % 25 == 0 or i == reps:
+                    print(f"{d}: {i}/{reps}", flush=True)
     print(f"\nTable 5: SDID treatment-effect RMSE, {reps} replications per design")
     print(f"{'Method':<13}" + "".join(f"{d:>14}" for d in designs))
     for m in METHODS:

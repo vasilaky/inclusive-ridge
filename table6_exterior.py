@@ -6,7 +6,7 @@ Rank-three factor model with T0 = 20 pre-treatment periods, J = 40 donors:
 F and Lambda standard normal. The treated unit is Y_1t = sum_i w_i Y_it + eps_1t
 for a fixed true weight vector w; ten post-treatment periods use the same
 loadings and fresh factor draws; the treatment effect is zero, and the
-post-treatment target is the noiseless counterfactual sum_i w_i Y_it, so all
+post-treatment target is the counterfactual sum_i w_i Y_it (including donor noise but no own noise), so all
 post-treatment deviation is estimation error. 300 replications per design.
 
 Designs: A interior (1/3, 1/3, 1/3), B interior (eight donors at 1/8),
@@ -120,13 +120,15 @@ def main(reps=300, seed=0):
     for name, wh in DESIGNS.items():
         post, werr = {m: [] for m in METHODS}, {m: [] for m in METHODS}
         dist = []
-        for _ in range(reps):
+        for rep in range(reps):
             D_pre, D_post, y_pre, y_post, w, d = simulate(wh, rng)
             dist.append(d)
             for m in METHODS:
                 wh_, c = fit(m, D_pre, y_pre)
                 post[m].append(np.sqrt(np.mean((c + D_post @ wh_ - y_post) ** 2)))
                 werr[m].append(np.sum((wh_ - w) ** 2))
+            if (rep + 1) % 25 == 0 or rep + 1 == reps:
+                print(f"{name}: {rep + 1}/{reps}", flush=True)
         res[name] = (post, werr)
         print(name, "exterior fraction", np.mean(np.array(dist)>1e-4), "median distance", np.median(dist), flush=True)
     brng = np.random.default_rng(seed + 1)
