@@ -28,6 +28,7 @@ import numpy as np
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import ElasticNetCV
 from sklearn.model_selection import KFold
+from scipy.optimize import minimize
 
 from ir_solver import svd, asymir, tune_asymir, estimate_noise
 from sdid_common import simplex_ls
@@ -42,7 +43,7 @@ DESIGNS = {
     "D. exterior (.9,.9,-.4,-.4)": np.r_[0.9, 0.9, -0.4, -0.4],
     "E. exterior (2.0,-1.0)": np.r_[2.0, -1.0],
 }
-METHODS = ("IR+plug", "IR+CV", "EN", "SDID")
+METHODS = ("Ridge+CV", "IR+plug", "IR+CV", "EN", "SDID")
 H_PICARD = 3          # Picard window; the demeaned design has rank <= T0 - 1
 
 
@@ -55,17 +56,27 @@ def simulate(w_head, rng):
     D_post = 100 + 10 * F_post @ Lam.T + SIGMA * rng.standard_normal((T1, J))
     y_pre = D_pre @ w + SIGMA * rng.standard_normal(T0)
     y_post = D_post @ w           # counterfactual target (tau = 0, no own noise)
-    return D_pre, D_post, y_pre, y_post, w
+    target = Lam.T @ w
+    A = 10 * (F_pre - F_pre.mean(0)) @ Lam.T
+    b = 10 * (F_pre - F_pre.mean(0)) @ target
+    scale = max(np.linalg.norm(b), 1.0)
+    A, b = A/scale, b/scale
+    opt = minimize(lambda q: np.sum((A@q-b)**2), np.ones(J)/J,
+                   jac=lambda q: 2*A.T@(A@q-b), bounds=[(0,1)]*J,
+                   constraints=[{'type':'eq','fun':lambda q:q.sum()-1,'jac':lambda q:np.ones(J)}],
+                   method='SLSQP', options={'ftol':1e-14,'maxiter':1000})
+    if not opt.success: raise RuntimeError(opt.message)
+    return D_pre, D_post, y_pre, y_post, w, scale*np.linalg.norm(A@opt.x-b)
 
 
-def kappa_cv(Xc, yc, kappas, k=5):
+def kappa_cv(Xc, yc, kappas, k=5, ridge=False):
     err = np.zeros(len(kappas))
     for tr, va in KFold(k, shuffle=True, random_state=0).split(Xc):
         xm, ym = Xc[tr].mean(0), yc[tr].mean()
         u, s, v = svd(Xc[tr] - xm)
         z = u.T @ (yc[tr] - ym)
         for i, kap in enumerate(kappas):
-            b = v @ (-np.expm1(-s**2 / kap) * z / s)
+            b = v @ ((s**2/(s**2+kap) if ridge else -np.expm1(-s**2 / kap)) * z / s)
             err[i] += np.sum((ym + (Xc[va] - xm) @ b - yc[va]) ** 2)
     return kappas[int(np.argmin(err))]
 
@@ -75,10 +86,15 @@ def fit(method, D_pre, y_pre):
     Xc, yc = D_pre - xm, y_pre - ym
     if method == "IR+plug":
         w = tune_asymir(Xc, yc, signal="picard", h=H_PICARD)["coeff"]
-    elif method == "IR+CV":
+    elif method in ("IR+CV", "Ridge+CV"):
         s2 = svd(Xc)[1] ** 2
         kappas = np.logspace(np.log10(s2.min()) - 2, np.log10(s2.max()) + 2, 200)
-        w = asymir(kappa_cv(Xc, yc, kappas), Xc, yc)
+        kap = kappa_cv(Xc, yc, kappas, ridge=method == "Ridge+CV")
+        if method == "Ridge+CV":
+            u,s,v = svd(Xc)
+            w = v @ (s/(s*s+kap)*(u.T@yc))
+        else:
+            w = asymir(kap, Xc, yc)
     elif method == "EN":
         en = ElasticNetCV(l1_ratio=[0.1, 0.5, 0.7, 0.9, 0.95, 1.0], cv=5,
                           max_iter=20000).fit(D_pre, y_pre)
@@ -103,13 +119,16 @@ def main(reps=300, seed=0):
     res = {}
     for name, wh in DESIGNS.items():
         post, werr = {m: [] for m in METHODS}, {m: [] for m in METHODS}
+        dist = []
         for _ in range(reps):
-            D_pre, D_post, y_pre, y_post, w = simulate(wh, rng)
+            D_pre, D_post, y_pre, y_post, w, d = simulate(wh, rng)
+            dist.append(d)
             for m in METHODS:
                 wh_, c = fit(m, D_pre, y_pre)
                 post[m].append(np.sqrt(np.mean((c + D_post @ wh_ - y_post) ** 2)))
                 werr[m].append(np.sum((wh_ - w) ** 2))
         res[name] = (post, werr)
+        print(name, "exterior fraction", np.mean(np.array(dist)>1e-4), "median distance", np.median(dist), flush=True)
     brng = np.random.default_rng(seed + 1)
     for title, idx in (("post-treatment prediction RMSE", 0),
                        ("weight recovery ||w_hat - w||^2", 1)):

@@ -1,0 +1,18 @@
+Design: n = 1460, p = 288
+
+Rank r = 255, residual df = 1204
+sigma2_res = 0.0102,  V(iota) = 0.0703 (iota = 30)
+F_tail = 6.90 on (226, 1204) df, p = 4.9e-110
+
+Table 4: plug-in IR risk / oracle IR risk, 200 draws, sigma2 = 0.0102
+True beta                          F rejects  Tail=0  Tested  IR gain
+Leading 29 directions only                0%    1.00    1.00      38%
+ACTUAL (truncated IR, tested IR, tested ridge): 1.013 (0.007) 1.013 (0.007) 1.627 (0.009)
+Leading 29 plus isotropic tail          100%    1.91    1.00       0%
+ACTUAL (truncated IR, tested IR, tested ridge): 1.912 (0.007) 1.001 (0.005) 1.001 (0.005)
+Ridge fit (dense)                       100%    5.80    5.70       1%
+ACTUAL (truncated IR, tested IR, tested ridge): 5.802 (0.000) 5.695 (0.001) 5.695 (0.001)
+Lasso fit (sparse)                      100%    3.02    1.66       1%
+ACTUAL (truncated IR, tested IR, tested ridge): 3.011 (0.002) 1.656 (0.009) 1.656 (0.009)
+Exponential-filter fit                  100%    5.81    5.70       1%
+ACTUAL (truncated IR, tested IR, tested ridge): 5.810 (0.000) 5.704 (0.001) 5.704 (0.001)
